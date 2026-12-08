@@ -250,6 +250,28 @@ def raw_url(repository, ref, path):
     )
 
 
+def same_version(left, right):
+    """Whether two version strings name the same release.
+
+    Tags and manifests are written by different people, so 1.4 and 1.4.0 are
+    common for the same build. Numeric parts are compared with the shorter side
+    padded with zeros; anything that is not purely numeric falls back to an exact
+    match so a suffix like -beta is never silently dropped.
+    """
+    if left == right:
+        return True
+    left = left.strip().lstrip("vV")
+    right = right.strip().lstrip("vV")
+    left_parts = left.split(".")
+    right_parts = right.split(".")
+    if not all(part.isdigit() for part in left_parts + right_parts):
+        return False
+    width = max(len(left_parts), len(right_parts))
+    left_padded = [int(part) for part in left_parts] + [0] * (width - len(left_parts))
+    right_padded = [int(part) for part in right_parts] + [0] * (width - len(right_parts))
+    return left_padded == right_padded
+
+
 def version_from_tag(tag, prefix):
     if not tag.startswith(prefix):
         return None
@@ -259,9 +281,16 @@ def version_from_tag(tag, prefix):
 
 def load_manifest(repository, metadata_path, ref):
     source = f"{repository}@{ref}/{metadata_path}"
-    data = json.loads(
-        request_text(raw_url(repository, ref, metadata_path))
-    )
+    try:
+        data = json.loads(
+            request_text(raw_url(repository, ref, metadata_path))
+        )
+    except json.JSONDecodeError:
+        # A manifest that does not parse is as unusable as one that is missing.
+        # Treating it the same way lets the release be skipped, or recovered
+        # through bootstrap_ref, instead of failing the whole catalog build.
+        print(f"Warning: {source}: manifest is not valid JSON; treating it as missing")
+        raise ResourceNotFound(source)
     if not isinstance(data, dict):
         raise ValueError(
             f"{source}: manifest must be a JSON object"
@@ -612,7 +641,7 @@ def load_github_mod(registration, source):
             manifest, "version", manifest_source
         )
 
-        if manifest_version != expected_version:
+        if not same_version(manifest_version, expected_version):
             print(
                 f"Warning: {manifest_source}: version "
                 f"{manifest_version} does not match tag "
