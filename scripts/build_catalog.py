@@ -580,6 +580,7 @@ def load_github_mod(registration, source):
     catalog_releases = []
     catalog_mod = None
     considered_releases = 0
+    published_versions = []
 
     for release in releases:
         if (
@@ -680,6 +681,17 @@ def load_github_mod(registration, source):
                 "published timestamp; skipping release"
             )
             continue
+
+        # Two tags can name the same release once a trailing zero is ignored, for
+        # example v1.4 and v1.4.0. Keep the newest and drop the rest, so the
+        # catalog never lists the same version twice.
+        if any(same_version(manifest_version, seen) for seen in published_versions):
+            print(
+                f"Warning: {manifest_source}: version "
+                f"{manifest_version} is already published; skipping {tag}"
+            )
+            continue
+        published_versions.append(manifest_version)
 
         release_entry = {
             "version": manifest_version,
